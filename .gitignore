@@ -1,0 +1,20 @@
+# Segredos e variáveis locais
+.env
+
+# Dados pessoais, documentos médicos e comprovantes processados
+dados_reembolso/
+
+# Documentos de referência do plano de saúde (PDFs, CSVs e JSONs locais)
+dados_referencia/
+
+# Ambiente Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Planilhas e PDFs avulsos de dados
+*.xlsx
+*.pdf
