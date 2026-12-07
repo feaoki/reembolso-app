@@ -105,20 +105,20 @@ def detectar_limites_colunas(page) -> list[tuple[str, float, float]]:
     x_dt_cr = x_de("Data", x_dt_ab + 10) - 12.0
     x_prest = x_de("Prestador", x_dt_cr + 10) - 5.0
 
-    # Calibra x_prest e colunas de valores pela primeira linha de dados
+    # Calibra colunas de datas, protocolo, prestador e valores pela primeira linha de dados
     x_rs: list[float] = []
-    x_prest_cal: Optional[float] = None
     for l in linhas:
-        rs_line = [w["x0"] for w in l if w["text"] == "R$" and w["x0"] > x_dt_cr]
-        if len(rs_line) >= 3:
+        rs_line = [w["x0"] for w in l if w["text"] == "R$" and w["x0"] > x_prot]
+        datas_line = [w for w in l if re.match(r"^\d{2}/\d{2}/\d{4}$", w["text"])]
+        if len(rs_line) >= 3 and len(datas_line) >= 3:
             x_rs = sorted(rs_line[:3])
-            datas_line = [w for w in l if re.match(r"^\d{2}/\d{2}/\d{4}$", w["text"])]
-            if len(datas_line) >= 3:
-                x_prest_cal = float(datas_line[2]["x1"]) + 3.0
+            x_dt_at = float(datas_line[0]["x0"]) - 3.0
+            x_prot = float(datas_line[0]["x1"]) + 3.0
+            x_dt_ab = float(datas_line[1]["x0"]) - 3.0
+            x_dt_cr = float(datas_line[2]["x0"]) - 3.0
+            x_prest = float(datas_line[2]["x1"]) + 3.0
             break
 
-    if x_prest_cal is not None:
-        x_prest = x_prest_cal
     if len(x_rs) == 3:
         x_vap = float(x_rs[0]) - 3.0
         x_vpg = float(x_rs[1]) - 3.0
@@ -208,6 +208,16 @@ def extrair_linhas_demonstrativos(
                     prot = " ".join(cols["protocolo"]).strip()
 
                     if re.match(r"^\d{2}/\d{2}/\d{4}$", dt_atend) and prot.isdigit():
+                        dt_abertura_val = " ".join(cols["data_abertura"]).strip() or None
+                        dt_credito_val = " ".join(cols["data_credito"]).strip() or None
+                        if not dt_abertura_val and dt_credito_val:
+                            m_duas = re.match(
+                                r"^(\d{2}/\d{2}/\d{4})\s+(\d{2}/\d{2}/\d{4})$",
+                                dt_credito_val,
+                            )
+                            if m_duas:
+                                dt_abertura_val, dt_credito_val = m_duas.groups()
+
                         registros_pdf.append(
                             {
                                 "arquivo_origem": pdf_path.name,
@@ -216,8 +226,8 @@ def extrair_linhas_demonstrativos(
                                 "evento": " ".join(cols["evento"]).strip(),
                                 "data_atendimento": dt_atend,
                                 "protocolo": prot,
-                                "data_abertura": " ".join(cols["data_abertura"]).strip() or None,
-                                "data_credito": " ".join(cols["data_credito"]).strip() or None,
+                                "data_abertura": dt_abertura_val,
+                                "data_credito": dt_credito_val,
                                 "prestador": " ".join(cols["prestador"]).strip(),
                                 "valor_apresentado": parse_valor_moeda(" ".join(cols["valor_apresentado"])),
                                 "valor_pago": parse_valor_moeda(" ".join(cols["valor_pago"])),

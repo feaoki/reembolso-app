@@ -10,10 +10,8 @@ Organizar pastas de reembolsos médicos, indexar o histórico existente, control
 
 ## Estrutura de Pastas (`./dados_reembolso/`)
 - `00_Caixa_de_Entrada/` -> Documentos soltos aguardando triagem (processados por `processar_caixa_entrada.py`).
-- `01_Prontos_para_Envio/` -> Novos atendimentos completos (NF/recibo + comprovante + pedido médico quando aplicável), prontos para envio à operadora.
+- `01_Prontos_para_Envio/` -> Novos atendimentos completos (NF/recibo + comprovante + pedido médico quando aplicável), prontos para envio à operadora ou em análise (`EM_ANALISE`).
 - `02_Pendentes_Docs/` -> Novos atendimentos com documentos faltantes ou em `PENDENTE_EXTRACAO_AGENTE`.
-- `01_Pendentes/` -> Legado / aguardando documentos ou envio ao plano de saúde.
-- `02_Em_Analise/` -> Enviados ao plano de saúde (com protocolo).
 - `03_Historico_Arquivado/` -> Concluídos e histórico catalogado (por ano `AAAA/`), `Demonstrativos/` com `DemonstrativoReembolso_*.pdf` já conciliados e `Simulacoes/` para orçamentos e cálculos avulsos (`SIMULACAO`).
 - `04_Relatorios_e_Controles/` -> Planilha `controle_reembolsos.xlsx` e relatórios Markdown (pendências e IRPF).
 

@@ -31,6 +31,7 @@ from typing import Any, Optional
 from google import genai
 
 sys.path.insert(0, str(Path.cwd()))
+import ai_harness as ah
 import conciliar_demonstrativos as cd
 import gerar_relatorios as gr
 import indexar_historico as ih
@@ -199,9 +200,16 @@ def processar_novos_atendimentos(
 
         if not fallback_caso and client is not None:
             try:
-                dados = ih.extrair_dados_caso(client, arquivos, origem_raiz, dica)
+                prompt = ih.montar_prompt_extracao(arquivos, origem_raiz, dica)
+                dados = ah.executar_extracao_validada(
+                    client=client,
+                    arquivos=arquivos,
+                    prompt=prompt,
+                    schema_cls=ih.DadosExtraidosGemini,
+                    pasta_origem=origem_raiz,
+                )
             except Exception as exc:
-                if ih.eh_erro_cota(exc):
+                if ah.eh_erro_cota(exc):
                     fallback_caso = True
                     usar_fallback = True
                     motivo_caso = f"Limite de cota (429): {exc}"

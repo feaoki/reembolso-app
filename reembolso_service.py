@@ -23,6 +23,7 @@ import conciliar_demonstrativos as cd
 import gerar_relatorios as gr
 import indexar_historico as ih
 import processar_caixa_entrada as pce
+from schemas import STATUS_VALIDOS, ManifestCaso
 
 DIR_DADOS = Path("dados_reembolso")
 DIR_CAIXA = DIR_DADOS / "00_Caixa_de_Entrada"
@@ -32,17 +33,6 @@ DIR_HISTORICO = DIR_DADOS / "03_Historico_Arquivado"
 DIR_SIMULACOES = DIR_HISTORICO / "Simulacoes"
 DIR_DEMONSTRATIVOS = DIR_HISTORICO / "Demonstrativos"
 ARQUIVO_EXCEL = DIR_DADOS / "04_Relatorios_e_Controles" / "controle_reembolsos.xlsx"
-
-STATUS_VALIDOS = [
-    "PENDENTE_DOCS",
-    "PRONTO_ENVIO",
-    "EM_ANALISE",
-    "PENDENCIA_OPERADORA",
-    "CONCLUIDO",
-    "LEGADO_SEM_PROTOCOLO",
-    "PENDENTE_EXTRACAO_AGENTE",
-    "SIMULACAO",
-]
 
 PASTAS_BUSCA = [DIR_PRONTOS, DIR_PENDENTES, DIR_HISTORICO]
 
@@ -104,12 +94,12 @@ def _encontrar_caso(case_id: str) -> dict[str, Any]:
 
 
 def _salvar_manifest(manifest_path: Path, data: dict[str, Any]) -> dict[str, Any]:
-    limpo = {k: v for k, v in data.items() if not k.startswith("_")}
+    validado = ManifestCaso.model_validate(data).model_dump(mode="json")
     ih.caminho_seguro(manifest_path).write_text(
-        json.dumps(limpo, indent=2, ensure_ascii=False) + "\n",
+        json.dumps(validado, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
-    return limpo
+    return validado
 
 
 def _destino_para_status(novo_status: str, ano_calendario: int) -> Path:

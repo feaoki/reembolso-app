@@ -26,9 +26,18 @@ from typing import Any, Literal, Optional
 
 from dotenv import load_dotenv
 from google import genai
-from google.genai import errors as genai_errors
-from google.genai import types
 from pydantic import BaseModel, Field
+
+from ai_harness import (
+    EXTENSOES_MULTIMODAL,
+    EXTENSOES_TEXTO,
+    LIMITE_INLINE_BYTES,
+    MODELOS_GEMINI,
+    eh_erro_cota,
+    eh_erro_temporario,
+    executar_extracao_validada,
+    preparar_partes_gemini as _preparar_partes_harness,
+)
 
 # ---------------------------------------------------------------------------
 # Configurações padrão
@@ -42,11 +51,6 @@ ORIGENS_PADRAO: list[tuple[Path, str]] = [
 DESTINO_BASE = Path("dados_reembolso") / "03_Historico_Arquivado"
 ARQUIVO_PLANO_ATIVO = Path("dados_referencia") / "plano_ativo.json"
 ARQUIVO_CSV_TRFSI = Path("dados_referencia") / "trfsi_2026.csv"
-MODELOS_GEMINI = ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.7-flash"]
-
-EXTENSOES_MULTIMODAL = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
-EXTENSOES_TEXTO = {".txt", ".csv", ".md"}
-LIMITE_INLINE_BYTES = 4 * 1024 * 1024  # 4 MB; acima disso usa Files API
 
 
 # ---------------------------------------------------------------------------
@@ -231,15 +235,11 @@ def descobrir_pastas_caso(origens: list[tuple[Path, str]]) -> list[dict]:
     return casos
 
 
-def preparar_partes_gemini(
-    client: genai.Client,
-    arquivos: list[Path],
-    pasta_origem: Path,
-    dica_beneficiario: str,
-) -> tuple[list, list[str]]:
-    """Prepara os conteúdos multimodais para o Gemini e retorna lista de arquivos enviados via Files API."""
+def montar_prompt_extracao(
+    arquivos: list[Path], pasta_origem: Path, dica_beneficiario: str
+) -> str:
     relativos = [str(a.relative_to(pasta_origem)).replace("\\", "/") for a in arquivos]
-    prompt = (
+    return (
         "Você é um especialista em organização de reembolsos médicos e declaração de IRPF no Brasil.\n"
         "Analise TODOS os documentos desta pasta de reembolso e extraia os dados estruturados.\n\n"
         f"Contexto da pasta de origem: {pasta_origem.name}\n"
@@ -259,45 +259,16 @@ def preparar_partes_gemini(
         "- Para datas, use estritamente DD/MM/AAAA.\n"
     )
 
-    conteudos: list = [prompt]
-    arquivos_uploaded: list[str] = []
 
-    for arq in arquivos:
-        ext = arq.suffix.lower()
-        rel = str(arq.relative_to(pasta_origem)).replace("\\", "/")
-
-        if ext in EXTENSOES_TEXTO:
-            texto = arq.read_text(encoding="utf-8", errors="ignore")[:15000]
-            conteudos.append(f"\n--- Conteúdo de {rel} ---\n{texto}")
-            continue
-
-        if ext not in EXTENSOES_MULTIMODAL:
-            continue
-
-        mime, _ = mimetypes.guess_type(str(arq))
-        if not mime:
-            mime = "application/pdf" if ext == ".pdf" else "image/jpeg"
-
-        tamanho = arq.stat().st_size
-        conteudos.append(f"\n[Arquivo: {rel}]")
-        if tamanho <= LIMITE_INLINE_BYTES:
-            conteudos.append(
-                types.Part.from_bytes(data=arq.read_bytes(), mime_type=mime)
-            )
-        else:
-            uploaded = client.files.upload(file=str(arq), config={"mime_type": mime})
-            arquivos_uploaded.append(uploaded.name)
-            conteudos.append(uploaded)
-
-    return conteudos, arquivos_uploaded
-
-
-def eh_erro_temporario(exc: Exception) -> bool:
-    """Identifica erros temporários de servidor/demanda (503 / UNAVAILABLE)."""
-    if isinstance(exc, genai_errors.APIError) and getattr(exc, "code", None) in (500, 502, 503, 504):
-        return True
-    msg = str(exc).lower()
-    return "503" in msg or "unavailable" in msg or "high demand" in msg
+def preparar_partes_gemini(
+    client: genai.Client,
+    arquivos: list[Path],
+    pasta_origem: Path,
+    dica_beneficiario: str,
+) -> tuple[list, list[str]]:
+    """Prepara os conteúdos multimodais delegando para ai_harness."""
+    prompt = montar_prompt_extracao(arquivos, pasta_origem, dica_beneficiario)
+    return _preparar_partes_harness(client, arquivos, pasta_origem, prompt)
 
 
 def extrair_dados_caso(
@@ -306,44 +277,15 @@ def extrair_dados_caso(
     pasta_origem: Path,
     dica_beneficiario: str,
 ) -> DadosExtraidosGemini:
-    """Chama Gemini Flash com saída estruturada, retry em 503 e fallback de versão do modelo."""
-    conteudos, uploaded_names = preparar_partes_gemini(
-        client, arquivos, pasta_origem, dica_beneficiario
+    """Delega a extração estruturada (com retry/autocorreção) para ai_harness."""
+    prompt = montar_prompt_extracao(arquivos, pasta_origem, dica_beneficiario)
+    return executar_extracao_validada(
+        client=client,
+        arquivos=arquivos,
+        prompt=prompt,
+        schema_cls=DadosExtraidosGemini,
+        pasta_origem=pasta_origem,
     )
-    ultimo_erro: Optional[Exception] = None
-    try:
-        for modelo in MODELOS_GEMINI:
-            for tentativa in range(2):
-                try:
-                    response = client.models.generate_content(
-                        model=modelo,
-                        contents=conteudos,
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            response_schema=DadosExtraidosGemini,
-                            temperature=0.1,
-                        ),
-                    )
-                    return DadosExtraidosGemini.model_validate_json(response.text)
-                except Exception as exc:
-                    ultimo_erro = exc
-                    if eh_erro_cota(exc):
-                        raise
-                    if eh_erro_temporario(exc):
-                        if tentativa == 0:
-                            time.sleep(2)
-                            continue
-                        print(f"  [AVISO] Modelo {modelo} indisponível (503); tentando próximo modelo...")
-                        break
-                    raise
-        assert ultimo_erro is not None
-        raise ultimo_erro
-    finally:
-        for fname in uploaded_names:
-            try:
-                client.files.delete(name=fname)
-            except Exception:
-                pass
 
 
 def resolver_destino_unico(base_ano: Path, case_id: str) -> tuple[Path, str]:
@@ -385,14 +327,6 @@ def copiar_arquivos_preservando_origem(
         shutil.copy2(caminho_seguro(arq), destino_seguro)
         copiados.append(str(rel).replace("\\", "/"))
     return copiados
-
-
-def eh_erro_cota(exc: Exception) -> bool:
-    """Identifica erros de limite de cota / rate limit (HTTP 429 / RESOURCE_EXHAUSTED)."""
-    if isinstance(exc, genai_errors.APIError) and getattr(exc, "code", None) == 429:
-        return True
-    msg = str(exc).lower()
-    return "429" in msg or "resource_exhausted" in msg or "quota" in msg
 
 
 def extrair_metadados_pasta_fallback(
