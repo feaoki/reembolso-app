@@ -11,6 +11,7 @@ Esteira local de revisão de sprint:
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
 import sys
@@ -40,8 +41,9 @@ def _rodar_comando(cmd: list[str]) -> str:
         encoding="utf-8",
         errors="replace",
     )
+    cmd_exibido = ["python" if p == sys.executable else p for p in cmd]
     saida = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
-    return f"$ {' '.join(cmd)}\n(exit={proc.returncode})\n{saida.strip()}"
+    return f"$ {' '.join(cmd_exibido)}\n(exit={proc.returncode})\n{saida.strip()}"
 
 
 def auditar_manifests_anonimizado(base: Path = DIR_DADOS) -> str:
@@ -85,27 +87,42 @@ def auditar_manifests_anonimizado(base: Path = DIR_DADOS) -> str:
 
 
 def main() -> int:
-    secoes: list[str] = ["# Pacote de Revisão — Sprint 1 (Contrato Executável Pydantic v2)\n"]
+    parser = argparse.ArgumentParser(
+        description="Gera pacote de revisão local e relatório enxuto opcional para docs/sprints/."
+    )
+    parser.add_argument(
+        "--salvar-sprint",
+        type=Path,
+        default=None,
+        help="Caminho opcional para salvar relatório enxuto versionável (sem código-fonte nem diff bruto).",
+    )
+    args = parser.parse_args()
 
-    secoes.append("## 1. Resultado dos Testes Unitários (`test_*.py`)\n```text")
-    secoes.append(
-        _rodar_comando(
+    bloco_testes = (
+        "## 1. Resultado dos Testes Unitários (`test_*.py`)\n```text\n"
+        + _rodar_comando(
             [sys.executable, "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py", "-v"]
         )
+        + "\n```\n"
     )
-    secoes.append("```\n")
+    bloco_auditoria = (
+        "## 2. Auditoria Read-Only Anonimizada (`dados_reembolso/`)\n\n"
+        + auditar_manifests_anonimizado()
+        + "\n"
+    )
+    diff_stat = _rodar_comando(["git", "diff", "--stat"])
 
-    secoes.append("## 2. Auditoria Read-Only Anonimizada (`dados_reembolso/`)\n")
-    secoes.append(auditar_manifests_anonimizado())
-    secoes.append("")
-
-    secoes.append("## 3. Estado Git e Diff dos Arquivos Alterados\n```text")
-    secoes.append(_rodar_comando(["git", "status", "--short"]))
-    secoes.append("\n" + _rodar_comando(["git", "diff", "--stat"]))
-    secoes.append("\n" + _rodar_comando(["git", "diff"]))
-    secoes.append("```\n")
-
-    secoes.append("## 4. Conteúdo Completo dos Arquivos Novos Criados\n")
+    secoes: list[str] = [
+        "# Pacote de Revisão — Auditoria e Testes\n",
+        bloco_testes,
+        bloco_auditoria,
+        "## 3. Estado Git e Diff dos Arquivos Alterados\n```text",
+        _rodar_comando(["git", "status", "--short"]),
+        "\n" + diff_stat,
+        "\n" + _rodar_comando(["git", "diff"]),
+        "```\n",
+        "## 4. Conteúdo Completo dos Arquivos Novos Criados\n",
+    ]
     for arq in ARQUIVOS_NOVOS:
         secoes.append(f"### `{arq.name}`\n```python")
         secoes.append(arq.read_text(encoding="utf-8").rstrip())
@@ -113,6 +130,18 @@ def main() -> int:
 
     ARQUIVO_SAIDA.write_text("\n".join(secoes), encoding="utf-8")
     print(f"Pacote de revisão gerado: {ARQUIVO_SAIDA}")
+
+    if args.salvar_sprint is not None:
+        args.salvar_sprint.parent.mkdir(parents=True, exist_ok=True)
+        secoes_enxutas = [
+            "# Relatório de Auditoria e Testes do Sprint\n",
+            bloco_testes,
+            bloco_auditoria,
+            "## 3. Resumo de Alterações (`git diff --stat`)\n```text\n" + diff_stat + "\n```\n",
+        ]
+        args.salvar_sprint.write_text("\n".join(secoes_enxutas), encoding="utf-8")
+        print(f"Relatório enxuto de sprint salvo: {args.salvar_sprint}")
+
     return 0
 
 
